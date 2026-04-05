@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>团队订单管理系统（强制同步版）</title>
+  <script src="https://cdn.bootcdn.net/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0;font-family:Microsoft YaHei,sans-serif}
+    body{background:#f5f5f5;padding:15px}
+    .container{max-width:1000px;margin:0 auto;background:#fff;padding:20px;border-radius:12px}
+    h2,h3,h4{color:#333;margin:15px 0}
+    .status-bar{padding:8px;margin-bottom:15px;border-radius:4px;text-align:center}
+    .status-success{background:#e8f5e9;color:#2e7d32}
+    .status-error{background:#ffebee;color:#c62828}
+    input,button,select{width:100%;padding:12px;margin:8px 0;border:1px solid #ddd;border-radius:6px;font-size:14px}
+    button{background:#67c63a;color:#fff;border:none;cursor:pointer}
+    .btn-blue{background:#409eff}
+    .btn-red{background:#f56c6c}
+    .btn-gray{background:#999}
+    .tab{display:flex;gap:8px;margin:15px 0;flex-wrap:wrap}
+    .tab button{width:auto;padding:10px 16px}
+    .row{display:flex;gap:8px;align-items:center;margin:8px 0}
+    .row input{flex:1}
+    .row button{width:auto}
+    .import-box{padding:15px;border:1px solid #eee;border-radius:8px;margin:15px 0}
+    table{width:100%;border-collapse:collapse;margin-top:10px;font-size:14px}
+    th,td{padding:10px;border:1px solid #ddd}
+    th{background:#f8f9fa}
+    .filter-bar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+    .filter-bar input,.filter-bar select{flex:1;min-width:120px}
+    .hide{display:none!important}
+    .modal{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:999}
+    .modal-body{background:#fff;width:500px;padding:20px;border-radius:8px}
+  </style>
+</head>
+<body>
+<div class="container">
+  <!-- 同步状态提示 -->
+  <div id="statusBar" class="status-bar status-error">正在连接云端数据库...</div>
+
+  <div id="loginPage">
+    <h2>团队订单系统</h2>
+    <input type="text" id="workId" placeholder="工号" autocomplete="off">
+    <input type="password" id="pwd" placeholder="密码：123456" autocomplete="off">
+    <button class="btn-blue" onclick="login()">登录</button>
+  </div>
+
+  <div id="mainPage" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px">
+      <div>角色：<span id="roleText"></span>｜工号：<span id="currentUser"></span></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn-blue" onclick="showChangePwd()">改密码</button>
+        <button onclick="exportOrder()">导出订单</button>
+        <button class="btn-gray" onclick="logout()">退出</button>
+      </div>
+    </div>
+
+    <div class="tab">
+      <button class="btn-blue" onclick="showMy()">订单录入</button>
+      <button class="btn-red" onclick="showTeam()" id="tabTeam" class="hide">团队订单</button>
+      <button onclick="showTeamConfig()" id="tabTeamConfig" class="hide">团队管理</button>
+      <button onclick="showSchoolManage()" id="tabSchool" class="hide">学校管理</button>
+      <button onclick="showTeamMembers()" id="tabMembers" class="hide">团队明细</button>
+    </div>
+
+    <div id="changePwdBox" style="display:none;padding:15px;border:1px solid #eee;border-radius:8px">
+      <h4>修改密码</h4>
+      <input type="password" id="oldPwd" placeholder="原密码">
+      <input type="password" id="newPwd" placeholder="新密码">
+      <input type="password" id="confirmPwd" placeholder="确认新密码">
+      <button onclick="saveNewPwd()">保存</button>
+      <button class="btn-gray" onclick="hideChangePwd()">取消</button>
+    </div>
+
+    <div id="editModal" class="hide">
+      <div class="modal-body">
+        <h4>修改订单</h4>
+        <input type="hidden" id="editOldUid">
+        <input type="hidden" id="editOldMain">
+        <input type="hidden" id="editOldSchool">
+        <select id="editSchool"></select>
+        <input type="text" id="editMainPhone" placeholder="主号">
+        <input type="text" id="editSubPhone" placeholder="副号">
+        <input type="text" id="editRoom" placeholder="宿舍">
+        <input type="text" id="editIsSettle" placeholder="是否结算">
+        <input type="text" id="editSettleReason" placeholder="未结算原因">
+        <input type="text" id="editIsBlankCert" placeholder="是否空白证">
+        <div class="row">
+          <button class="btn-blue" onclick="saveEditOrder()">保存修改</button>
+          <button class="btn-gray" onclick="closeEditModal()">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="editSchoolModal" class="hide">
+      <div class="modal-body">
+        <h4>修改学校名称</h4>
+        <input type="hidden" id="oldSchoolName">
+        <input type="text" id="newSchoolName" placeholder="请输入新学校名称">
+        <div class="row">
+          <button class="btn-blue" onclick="saveEditSchool()">保存修改</button>
+          <button class="btn-gray" onclick="closeEditSchoolModal()">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="teamConfigPage" style="display:none">
+      <h3>团队管理</h3>
+      <div class="import-box">
+        <h4>批量导入工号</h4>
+        <p>表头：工号、姓名、支付宝、所属队长工号</p>
+        <input type="file" id="importTeamFile" accept=".xlsx">
+        <button onclick="batchImportTeam()">导入工号</button>
+      </div>
+      <div style="margin-top:20px">
+        <h4>手动添加队长</h4>
+        <div class="row">
+          <input type="text" id="leaderUid" placeholder="工号">
+          <input type="text" id="leaderName" placeholder="姓名">
+          <input type="text" id="leaderAlipay" placeholder="支付宝">
+          <button onclick="addLeader()">添加队长</button>
+        </div>
+      </div>
+      <div style="margin-top:20px">
+        <h4>手动添加队员</h4>
+        <div class="row">
+          <input type="text" id="memberUid" placeholder="工号">
+          <input type="text" id="memberName" placeholder="姓名">
+          <input type="text" id="memberAlipay" placeholder="支付宝">
+          <input type="text" id="leaderOfMember" placeholder="所属队长工号">
+          <button onclick="addMemberByLeader()">添加队员</button>
+        </div>
+      </div>
+      <button class="btn-gray" style="margin-top:20px" onclick="showTeam()">返回团队订单</button>
+    </div>
+
+    <div id="schoolManagePage" style="display:none">
+      <h3>学校管理</h3>
+      <div class="row">
+        <input type="text" id="newSchool" placeholder="学校名称">
+        <button onclick="addSchool()">添加学校</button>
+      </div>
+      <div style="margin-top:20px">
+        <h4>已有学校列表</h4>
+        <table>
+          <thead><tr><th>学校名称</th><th>操作</th></tr></thead>
+          <tbody id="schoolListTable"></tbody>
+        </table>
+      </div>
+      <button class="btn-gray" style="margin-top:20px" onclick="showTeam()">返回</button>
+    </div>
+
+    <div id="teamMembersPage" style="display:none">
+      <h3>团队工号明细</h3>
+      <button onclick="exportTeamUser()">导出团队明细</button>
+      <table>
+        <thead><tr><th>工号</th><th>姓名</th><th>支付宝</th><th>所属队长</th></tr></thead>
+        <tbody id="membersList"></tbody>
+      </table>
+      <button class="btn-gray" style="margin-top:20px" onclick="showTeam()">返回</button>
+    </div>
+
+    <div id="orderPage">
+      <div id="myOrderArea" style="display:block">
+        <h4>订单录入</h4>
+        <select id="school"></select>
+        <input type="text" id="mainPhone" placeholder="主号">
+        <input type="text" id="subPhone" placeholder="副号">
+        <input type="text" id="room" placeholder="宿舍">
+        <button class="btn-blue" onclick="saveOrder()">保存订单</button>
+      </div>
+
+      <div id="teamOrderArea" style="display:none">
+        <h4>团队订单</h4>
+        <div id="batchImportOrderBox" class="import-box hide">
+          <h4>批量导入订单</h4>
+          <p>表头：工号、学校、主号、副号、宿舍、是否结算、未结算原因、是否空白证</p>
+          <input type="file" id="importOrderFile" accept=".xlsx">
+          <button onclick="batchImportOrders()">导入订单</button>
+        </div>
+        <div class="filter-bar">
+          <input type="text" id="s_uid" placeholder="工号">
+          <select id="s_school"><option value="">全部学校</option></select>
+          <select id="s_leader" class="hide"><option value="">全部队长</option></select>
+          <button class="btn-blue" onclick="loadData()">搜索</button>
+        </div>
+        <table>
+          <thead><tr><th>工号</th><th>学校</th><th>主号</th><th>是否结算</th><th>未结算原因</th><th>空白证</th><th>操作</th></tr></thead>
+          <tbody id="orderList"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// 1. 配置你的 CloudBase 信息（API Key 已填好）
+const CLOUD_CONFIG = {
+  env: "ddxt-2gwvo1eo70c7c105", // 你的环境 ID
+  apiKey: "eyJhbGciOiJSUzI1NiIsImtpZCI6IjlkMWRjMzFlLWI0ZDAtNDQ4Yi1hNzZmLWIwY2M2M2Q4MTQ5OCJ9.eyJhdWQiOiJkZHh0LTJnd3ZvMWVvNzBjN2MxMDUiLCJleHAiOjI1MzQwMjMwMDc5OSwiaWF0IjoxNzc0MDEzNzEzLCJhdF9oYXNoIjoiWTNLWDJaaXZSLUNYcmxnVjZPOTVIQSIsInByb2plY3RfaWQiOiJkZHh0LTJnd3ZvMWVvNzBjN2MxMDUiLCJtZXRhIjp7InBsYXRmb3JtIjoiQXBpS2V5In0sImFkbWluaXN0cmF0b3JfaWQiOiIyMDM0OTMzMTcxNTM5NDk2OTYxIiwidXNlcl90eXBlIjoiIiwiY2xpZW50X3R5cGUiOiJjbGllbnRfc2VydmVyIiwiaXNfc3lzdGVtX2FkbWluIjp0cnVlfQ.mwQbOFhldGc4T-HeeZAhEVGmM0UVtLBAIASoM-hyXnEmPuoHyfDiskDJw9BmOLTNeitQekoD4f8pMXIXMKvjJrcgakPV-M2mg0_ejDH1YHNyXSX2FNyEKUap8TqbjC3r3Yotk6vwUUT2BMtOINGIZyMC1EDQ_lHVrthx7WHvoGG38ifYyZ3EZykL3HzpwWdtN36YxbHRWiBn2ihBo-p8pqhDRTTLokwxwFDG-zQuNiC6DUOdXODLmPzcXf8UjDXg32XaV0bMcaEg7rUiyQOfIE2Ju985SXbJF9YHEhr0jmoBSIAMqeRPWMIM8awZjAs_D0G-sMWcrb_72oqQv70PRA",
+  apiUrl: "https://api.tcloudbase.com"
+};
+
+// 2. 全局数据
+let appData = {
+  users: { admin: { password: "123456", name: "管理员", alipay: "" } },
+  teams: { leaders: [], teamMap: {} },
+  orders: [],
+  schoolList: ["苏大独墅湖校区","IVT","外包","百年","研究生院","西浦"]
+};
+let currentUser = null;
+const adminId = "admin";
+let isCloudConnected = false;
+
+// 3. 核心：API 直连数据库
+async function fetchFromCloud() {
+  try {
+    const response = await fetch(`${CLOUD_CONFIG.apiUrl}/database/collection/get`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-TC-Env": CLOUD_CONFIG.env,
+        "Authorization": `Bearer ${CLOUD_CONFIG.apiKey}`
+      },
+      body: JSON.stringify({
+        collectionName: "allData",
+        docId: "default"
+      })
+    });
+    const result = await response.json();
+    if (result.code === 0 && result.data.data) {
+      appData = result.data.data;
+      isCloudConnected = true;
+      document.getElementById("statusBar").className = "status-bar status-success";
+      document.getElementById("statusBar").innerText = "✅ 云端已连接，数据实时同步";
+      localStorage.setItem("appData", JSON.stringify(appData));
+    } else {
+      throw new Error(result.message || "拉取数据失败");
+    }
+  } catch (e) {
+    console.error("拉取云端数据失败", e);
+    const localData = localStorage.getItem("appData");
+    if (localData) appData = JSON.parse(localData);
+    isCloudConnected = false;
+    document.getElementById("statusBar").className = "status-bar status-error";
+    document.getElementById("statusBar").innerText = "❌ 云端连接失败，数据已保存到本地";
+  }
+  renderAll();
+}
+
+async function pushToCloud() {
+  localStorage.setItem("appData", JSON.stringify(appData));
+  try {
+    await fetch(`${CLOUD_CONFIG.apiUrl}/database/collection/set`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-TC-Env": CLOUD_CONFIG.env,
+        "Authorization": `Bearer ${CLOUD_CONFIG.apiKey}`
+      },
+      body: JSON.stringify({
+        collectionName: "allData",
+        docId: "default",
+        data: appData
+      })
+    });
+    isCloudConnected = true;
+    document.getElementById("statusBar").className = "status-bar status-success";
+    document.getElementById("statusBar").innerText = "✅ 云端已连接，数据实时同步";
+    return true;
+  } catch (e) {
+    console.error("推送云端数据失败", e);
+    isCloudConnected = false;
+    document.getElementById("statusBar").className = "status-bar status-error";
+    document.getElementById("statusBar").innerText = "❌ 云端同步失败，数据已保存到本地";
+    return false;
+  }
+}
+
+// 4. 工具函数
+function formatUid(uid) { return (uid || "").trim().toLowerCase(); }
+function isAdmin(uid) { return formatUid(uid) === formatUid(adminId); }
+function isLeader(uid) { return appData.teams.leaders.includes(uid); }
+function getLeaderByMember(uid) {
+  if (isAdmin(uid)) return "管理员";
+  for (let l of appData.teams.leaders) {
+    if (appData.teams.teamMap[l]?.includes(uid)) return l;
+  }
+  return "无";
+}
+
+// 5. 权限设置
+function setPermission() {
+  document.getElementById("tabTeam").classList.add("hide");
+  document.getElementById("tabTeamConfig").classList.add("hide");
+  document.getElementById("tabSchool").classList.add("hide");
+  document.getElementById("tabMembers").classList.add("hide");
+  document.getElementById("s_leader").classList.add("hide");
+  document.getElementById("batchImportOrderBox").classList.add("hide");
+
+  if (isAdmin(currentUser)) {
+    document.getElementById("roleText").innerText = "管理员";
+    document.getElementById("tabTeam").classList.remove("hide");
+    document.getElementById("tabTeamConfig").classList.remove("hide");
+    document.getElementById("tabSchool").classList.remove("hide");
+    document.getElementById("tabMembers").classList.remove("hide");
+    document.getElementById("s_leader").classList.remove("hide");
+    document.getElementById("batchImportOrderBox").classList.remove("hide");
+  } else if (isLeader(currentUser)) {
+    document.getElementById("roleText").innerText = "队长";
+    document.getElementById("tabTeam").classList.remove("hide");
+    document.getElementById("tabMembers").classList.remove("hide");
+  } else {
+    document.getElementById("roleText").innerText = "队员";
+  }
+}
+
+// 6. 渲染函数
+function renderSchool() {
+  let sel = document.getElementById("school");
+  sel.innerHTML = '<option value="">请选择学校</option>';
+  (appData.schoolList || []).forEach(s => {
+    let o = document.createElement("option");
+    o.value = s;
+    o.innerText = s;
+    sel.appendChild(o);
+  });
+}
+function renderSchoolFilter() {
+  let sel = document.getElementById("s_school");
+  sel.innerHTML = '<option value="">全部学校</option>';
+  (appData.schoolList || []).forEach(s => {
+    let o = document.createElement("option");
+    o.value = s;
+    o.innerText = s;
+    sel.appendChild(o);
+  });
+}
+function renderEditSchool() {
+  let sel = document.getElementById("editSchool");
+  sel.innerHTML = '<option value="">请选择学校</option>';
+  (appData.schoolList || []).forEach(s => {
+    let o = document.createElement("option");
+    o.value = s;
+    o.innerText = s;
+    sel.appendChild(o);
+  });
+}
+function renderSchoolList() {
+  let tb = document.getElementById("schoolListTable");
+  tb.innerHTML = (appData.schoolList || []).map(s => `
+  <tr>
+    <td>${s}</td>
+    <td>
+      <button class="btn-blue" onclick="openEditSchoolModal('${s}')">修改</button>
+      <button class="btn-red" onclick="delSchool('${s}')">删除</button>
+    </td>
+  </tr>`).join("");
+}
+function renderLeaderFilter() {
+  let sel = document.getElementById("s_leader");
+  sel.innerHTML = '<option value="">全部队长</option>';
+  (appData.teams.leaders || []).forEach(l => {
+    let o = document.createElement("option");
+    o.value = l;
+    o.innerText = l;
+    sel.appendChild(o);
+  });
+}
+function renderAll() {
+  renderSchool();
+  renderSchoolFilter();
+  renderEditSchool();
+  renderSchoolList();
+}
+
+// 7. 学校管理
+function showSchoolManage() {
+  if (!isAdmin(currentUser)) { alert("无权限"); return; }
+  document.getElementById("teamConfigPage").style.display = "none";
+  document.getElementById("teamMembersPage").style.display = "none";
+  document.getElementById("myOrderArea").style.display = "none";
+  document.getElementById("teamOrderArea").style.display = "none";
+  document.getElementById("schoolManagePage").style.display = "block";
+  renderSchoolList();
+}
+async function addSchool() {
+  let n = document.getElementById("newSchool").value.trim();
+  if (!n || (appData.schoolList || []).includes(n)) return;
+  appData.schoolList.push(n);
+  const success = await pushToCloud();
+  if (success) alert("添加成功并同步到云端");
+  else alert("添加成功，云端同步失败，数据已保存到本地");
+  renderSchool(); renderSchoolFilter(); renderEditSchool(); renderSchoolList();
+  document.getElementById("newSchool").value = "";
+}
+async function delSchool(n) {
+  if (!confirm("确定删除？")) return;
+  appData.schoolList = appData.schoolList.filter(x => x !== n);
+  const success = await pushToCloud();
+  if (success) alert("删除成功并同步到云端");
+  else alert("删除成功，云端同步失败，数据已保存到本地");
+  renderSchool(); renderSchoolFilter(); renderEditSchool(); renderSchoolList();
+}
+function openEditSchoolModal(n) {
+  document.getElementById("oldSchoolName").value = n;
+  document.getElementById("newSchoolName").value = n;
+  document.getElementById("editSchoolModal").classList.remove("hide");
+}
+function closeEditSchoolModal() {
+  document.getElementById("editSchoolModal").classList.add("hide");
+}
+async function saveEditSchool() {
+  let o = document.getElementById("oldSchoolName").value;
+  let n = document.getElementById("newSchoolName").value.trim();
+  if (!n || o === n || (appData.schoolList || []).includes(n)) return;
+  appData.schoolList = appData.schoolList.map(x => x === o ? n : x);
+  const success = await pushToCloud();
+  if (success) alert("修改成功并同步到云端");
+  else alert("修改成功，云端同步失败，数据已保存到本地");
+  renderSchool(); renderSchoolFilter(); renderEditSchool(); renderSchoolList();
+  closeEditSchoolModal();
+}
+
+// 8. 团队管理
+async function addLeader() {
+  let uid = document.getElementById("leaderUid").value.trim();
+  let name = document.getElementById("leaderName").value.trim();
+  let alipay = document.getElementById("leaderAlipay").value.trim();
+  if (!uid || (appData.teams.leaders || []).includes(uid)) return;
+  appData.teams.leaders.push(uid);
+  appData.teams.teamMap[uid] = [];
+  appData.users[uid] = { password: "123456", name, alipay };
+  const success = await pushToCloud();
+  if (success) alert("添加队长成功并同步到云端");
+  else alert("添加队长成功，云端同步失败，数据已保存到本地");
+  document.getElementById("leaderUid").value = "";
+  document.getElementById("leaderName").value = "";
+  document.getElementById("leaderAlipay").value = "";
+}
+async function addMemberByLeader() {
+  let uid = document.getElementById("memberUid").value.trim();
+  let name = document.getElementById("memberName").value.trim();
+  let alipay = document.getElementById("memberAlipay").value.trim();
+  let lid = document.getElementById("leaderOfMember").value.trim();
+  if (!uid || !lid || !(appData.teams.leaders || []).includes(lid) || appData.users[uid]) return;
+  appData.users[uid] = { password: "123456", name, alipay };
+  appData.teams.teamMap[lid].push(uid);
+  const success = await pushToCloud();
+  if (success) alert("添加队员成功并同步到云端");
+  else alert("添加队员成功，云端同步失败，数据已保存到本地");
+  document.getElementById("memberUid").value = "";
+  document.getElementById("memberName").value = "";
+  document.getElementById("memberAlipay").value = "";
+  document.getElementById("leaderOfMember").value = "";
+}
+async function batchImportTeam() {
+  let f = document.getElementById("importTeamFile").files[0];
+  if (!f) return;
+  let r = new FileReader();
+  r.onload = async e => {
+    let wb = XLSX.read(e.target.result);
+    let data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+    data.forEach(row => {
+      let mu = String(row.工号 || "").trim();
+      let lu = String(row.所属队长工号 || "").trim();
+      let na = String(row.姓名 || "").trim();
+      let al = String(row.支付宝 || "").trim();
+      if (!mu || !na) return;
+      if (lu && !appData.teams.leaders.includes(lu)) {
+        appData.teams.leaders.push(lu);
+        appData.teams.teamMap[lu] = [];
+      }
+      if (!appData.users[mu]) appData.users[mu] = { password: "123456", name: na, alipay: al };
+      if (lu && appData.teams.teamMap[lu] && !appData.teams.teamMap[lu].includes(mu)) {
+        appData.teams.teamMap[lu].push(mu);
+      }
+    });
+    const success = await pushToCloud();
+    if (success) alert("批量导入成功并同步到云端");
+    else alert("批量导入成功，云端同步失败，数据已保存到本地");
+    document.getElementById("importTeamFile").value = "";
+  };
+  r.readAsArrayBuffer(f);
+}
+
+// 9. 订单管理
+async function batchImportOrders() {
+  let f = document.getElementById("importOrderFile").files[0];
+  if (!f) return;
+  let r = new FileReader();
+  r.onload = async e => {
+    let wb = XLSX.read(e.target.result);
+    let data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+    data.forEach(row => {
+      let uid = String(row.工号 || "").trim();
+      let sch = String(row.学校 || "").trim();
+      let main = String(row.主号 || "").trim();
+      if (!uid || !sch || !main) return;
+      appData.orders = appData.orders.filter(o => !(o.uid === uid && o.school === sch && o.mainPhone === main));
+      appData.orders.push({
+        uid, school: sch, mainPhone: main,
+        subPhone: String(row.副号 || ""),
+        room: String(row.宿舍 || ""),
+        isSettle: String(row.是否结算 || ""),
+        settleReason: String(row.未结算原因 || ""),
+        isBlankCert: String(row.是否空白证 || ""),
+        time: new Date().toLocaleString()
+      });
+    });
+    const success = await pushToCloud();
+    if (success) alert("批量导入订单成功并同步到云端");
+    else alert("批量导入订单成功，云端同步失败，数据已保存到本地");
+    loadData();
+    document.getElementById("importOrderFile").value = "";
+  };
+  r.readAsArrayBuffer(f);
+}
+function openEditModal(uid, main, sch) {
+  if (!isAdmin(currentUser)) return;
+  let o = appData.orders.find(x => x.uid === uid && x.mainPhone === main && x.school === sch);
+  if (!o) return;
+  document.getElementById("editOldUid").value = uid;
+  document.getElementById("editOldMain").value = main;
+  document.getElementById("editOldSchool").value = sch;
+  renderEditSchool();
+  document.getElementById("editSchool").value = o.school;
+  document.getElementById("editMainPhone").value = o.mainPhone;
+  document.getElementById("editSubPhone").value = o.subPhone;
+  document.getElementById("editRoom").value = o.room;
+  document.getElementById("editIsSettle").value = o.isSettle;
+  document.getElementById("editSettleReason").value = o.settleReason;
+  document.getElementById("editIsBlankCert").value = o.isBlankCert;
+  document.getElementById("editModal").classList.remove("hide");
+}
+function closeEditModal() {
+  document.getElementById("editModal").classList.add("hide");
+}
+async function saveEditOrder() {
+  let ou = document.getElementById("editOldUid").value;
+  let om = document.getElementById("editOldMain").value;
+  let os = document.getElementById("editOldSchool").value;
+  let ns = document.getElementById("editSchool").value;
+  let nm = document.getElementById("editMainPhone").value.trim();
+  let ns2 = document.getElementById("editSubPhone").value.trim();
+  let nr = document.getElementById("editRoom").value.trim();
+  let is = document.getElementById("editIsSettle").value.trim();
+  let sr = document.getElementById("editSettleReason").value.trim();
+  let bc = document.getElementById("editIsBlankCert").value.trim();
+  if (!ns || !nm) return;
+  let idx = appData.orders.findIndex(x => x.uid === ou && x.mainPhone === om && x.school === os);
+  if (idx < 0) return;
+  appData.orders[idx] = {
+    ...appData.orders[idx],
+    school: ns, mainPhone: nm, subPhone: ns2, room: nr,
+    isSettle: is, settleReason: sr, isBlankCert: bc
+  };
+  const success = await pushToCloud();
+  if (success) alert("修改订单成功并同步到云端");
+  else alert("修改订单成功，云端同步失败，数据已保存到本地");
+  loadData();
+  closeEditModal();
+}
+function loadData() {
+  let allow = [currentUser];
+  if (isAdmin(currentUser)) allow = appData.orders.map(o => o.uid);
+  else if (isLeader(currentUser)) allow = [...(appData.teams.teamMap[currentUser] || []), currentUser];
+
+  let su = document.getElementById("s_uid").value.trim().toLowerCase();
+  let ss = document.getElementById("s_school").value;
+  let sl = document.getElementById("s_leader").value;
+
+  let list = appData.orders.filter(o => allow.includes(o.uid));
+  if (su) list = list.filter(o => o.uid.toLowerCase().includes(su));
+  if (ss) list = list.filter(o => o.school === ss);
+  if (sl && isAdmin(currentUser)) list = list.filter(o => getLeaderByMember(o.uid) === sl);
+
+  document.getElementById("orderList").innerHTML = list.map(o => `
+  <tr>
+    <td>${o.uid}</td>
+    <td>${o.school}</td>
+    <td>${o.mainPhone}</td>
+    <td>${o.isSettle}</td>
+    <td>${o.settleReason}</td>
+    <td>${o.isBlankCert}</td>
+    <td>${isAdmin(currentUser) ? `<button class="btn-blue" onclick="openEditModal('${o.uid}','${o.mainPhone}','${o.school}')">修改</button>` : ""}</td>
+  </tr>`).join("");
+}
+
+// 10. 页面切换
+function showMy() {
+  document.getElementById("myOrderArea").style.display = "block";
+  document.getElementById("teamOrderArea").style.display = "none";
+  document.getElementById("teamConfigPage").style.display = "none";
+  document.getElementById("schoolManagePage").style.display = "none";
+  document.getElementById("teamMembersPage").style.display = "none";
+}
+function showTeam() {
+  document.getElementById("myOrderArea").style.display = "none";
+  document.getElementById("teamOrderArea").style.display = "block";
+  document.getElementById("teamConfigPage").style.display = "none";
+  document.getElementById("schoolManagePage").style.display = "none";
+  document.getElementById("teamMembersPage").style.display = "none";
+  if (isAdmin(currentUser)) renderLeaderFilter();
+  loadData();
+}
+function showTeamConfig() {
+  if (!isAdmin(currentUser)) { alert("无权限"); return; }
+  document.getElementById("teamConfigPage").style.display = "block";
+  document.getElementById("myOrderArea").style.display = "none";
+  document.getElementById("teamOrderArea").style.display = "none";
+  document.getElementById("schoolManagePage").style.display = "none";
+  document.getElementById("teamMembersPage").style.display = "none";
+}
+function showTeamMembers() {
+  document.getElementById("teamMembersPage").style.display = "block";
+  document.getElementById("myOrderArea").style.display = "none";
+  document.getElementById("teamOrderArea").style.display = "none";
+  document.getElementById("schoolManagePage").style.display = "none";
+  document.getElementById("teamConfigPage").style.display = "none";
+  let list = [];
+  if (isAdmin(currentUser)) list = Object.keys(appData.users).filter(u => !isAdmin(u));
+  else if (isLeader(currentUser)) list = [...(appData.teams.teamMap[currentUser] || []), currentUser];
+  else list = [currentUser];
+  document.getElementById("membersList").innerHTML = list.map(u => {
+    let user = appData.users[u] || {};
+    return `<tr><td>${u}</td><td>${user.name || ""}</td><td>${user.alipay || ""}</td><td>${getLeaderByMember(u)}</td></tr>`;
+  }).join("");
+}
+
+// 11. 密码修改
+function showChangePwd() {
+  document.getElementById("changePwdBox").style.display = "block";
+}
+function hideChangePwd() {
+  document.getElementById("changePwdBox").style.display = "none";
+}
+async function saveNewPwd() {
+  let old = document.getElementById("oldPwd").value.trim();
+  let np = document.getElementById("newPwd").value.trim();
+  let cp = document.getElementById("confirmPwd").value.trim();
+  if (!old || !np || !cp || np !== cp || appData.users[currentUser].password !== old) {
+    alert("输入错误");
+    return;
+  }
+  appData.users[currentUser].password = np;
+  const success = await pushToCloud();
+  if (success) alert("修改密码成功并同步到云端，请重新登录");
+  else alert("修改密码成功，云端同步失败，数据已保存到本地，请重新登录");
+  logout();
+}
+
+// 12. 登录退出
+async function login() {
+  let uid = document.getElementById("workId").value.trim();
+  let pwd = document.getElementById("pwd").value.trim();
+  if (!uid || !pwd) { alert("请输入工号和密码"); return; }
+
+  await fetchFromCloud();
+
+  let user = appData.users[uid];
+  if (!user || user.password !== pwd) { alert("工号或密码错误"); return; }
+
+  currentUser = uid;
+  document.getElementById("currentUser").innerText = uid;
+  document.getElementById("loginPage").style.display = "none";
+  document.getElementById("mainPage").style.display = "block";
+  setPermission();
+  renderSchool();
+  renderSchoolFilter();
+  showMy();
+}
+function logout() {
+  currentUser = null;
+  document.getElementById("loginPage").style.display = "block";
+  document.getElementById("mainPage").style.display = "none";
+}
+
+// 13. 订单保存
+async function saveOrder() {
+  let sch = document.getElementById("school").value;
+  let main = document.getElementById("mainPhone").value.trim();
+  let sub = document.getElementById("subPhone").value.trim();
+  let room = document.getElementById("room").value.trim();
+  if (!sch || !main) { alert("学校和主号不能为空"); return; }
+  appData.orders.push({
+    uid: currentUser, school: sch, mainPhone: main, subPhone: sub, room: room,
+    isSettle: "", settleReason: "", isBlankCert: "", time: new Date().toLocaleString()
+  });
+  const success = await pushToCloud();
+  if (success) alert("保存订单成功并同步到云端");
+  else alert("保存订单成功，云端同步失败，数据已保存到本地");
+  document.getElementById("school").value = "";
+  document.getElementById("mainPhone").value = "";
+  document.getElementById("subPhone").value = "";
+  document.getElementById("room").value = "";
+}
+
+// 14. 导出功能
+function exportOrder() {
+  let allow = [currentUser];
+  if (isAdmin(currentUser)) allow = appData.orders.map(o => o.uid);
+  else if (isLeader(currentUser)) allow = [...(appData.teams.teamMap[currentUser] || []), currentUser];
+
+  let data = appData.orders.filter(o => allow.includes(o.uid)).map(o => ({
+    工号: o.uid,
+    学校: o.school,
+    主号: o.mainPhone,
+    副号: o.subPhone,
+    宿舍: o.room,
+    是否结算: o.isSettle,
+    未结算原因: o.settleReason,
+    是否空白证: o.isBlankCert,
+    录入时间: o.time
+  }));
+  let ws = XLSX.utils.json_to_sheet(data);
+  let wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "订单");
+  XLSX.writeFile(wb, "订单数据.xlsx");
+}
+function exportTeamUser() {
+  let list = [];
+  if (isAdmin(currentUser)) list = Object.keys(appData.users).filter(u => !isAdmin(u));
+  else if (isLeader(currentUser)) list = [...(appData.teams.teamMap[currentUser] || []), currentUser];
+  else list = [currentUser];
+
+  let data = list.map(u => ({
+    工号: u,
+    姓名: appData.users[u]?.name || "",
+    支付宝: appData.users[u]?.alipay || "",
+    所属队长: getLeaderByMember(u)
+  }));
+  let ws = XLSX.utils.json_to_sheet(data);
+  let wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "团队成员");
+  XLSX.writeFile(wb, "团队成员.xlsx");
+}
+
+// 15. 页面加载时初始化
+window.onload = async function () {
+  await fetchFromCloud();
+};
+</script>
+</body>
+</html>
